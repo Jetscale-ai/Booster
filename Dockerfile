@@ -77,10 +77,14 @@ RUN npm install -g pnpm ts-node typescript@6 \
 
 # --- Py Base ---
 FROM dev-base AS base-dev-py
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -sSL https://install.python-poetry.org | python3 - \
+    && python3 -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
+    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
+    && rm -rf /tmp/requirements \
     && curl -Ls https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
@@ -126,7 +130,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # 4. Python Dev Tools (Poetry & UV) — installed to shared paths
 ENV POETRY_HOME="/opt/poetry"
-RUN curl -sSL https://install.python-poetry.org | python3 - \
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
+RUN python3 -m venv "${POETRY_HOME}" \
+    && "${POETRY_HOME}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
     && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
     && curl -Ls https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 
@@ -179,10 +185,12 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh \
       | bash -s -- --to /usr/local/bin
 
 # Pre-commit (Git hook framework)
-RUN python3 -m pip install --break-system-packages pre-commit
+COPY requirements/dev-pre-commit.txt /tmp/requirements/dev-pre-commit.txt
+RUN python3 -m pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: \
+      -r /tmp/requirements/dev-pre-commit.txt
 
 # Clean up
-RUN rm -rf /root/.cache /root/go /go/pkg/mod
+RUN rm -rf /root/.cache /root/go /go/pkg/mod /tmp/requirements
 
 # ==========================================
 # 2. DEV VERIFICATION (Logic Tests + Artifact Prep)
@@ -365,8 +373,11 @@ FROM base-run-node AS base-run-py
 # build fails. The PyPI manylinux wheel ships the same driver package. It installs
 # here as py3-none-any without its glibc node binary, and the driver runs on the
 # image's musl Node.js through PLAYWRIGHT_NODEJS_PATH.
+# Every pip install here is hash-locked by requirements/runtime-*.txt.
+# PLAYWRIGHT_VERSION must match requirements/runtime-playwright-driver.txt.
 ARG PLAYWRIGHT_VERSION=1.48.0
 ENV VIRTUAL_ENV=/opt/venv
+COPY requirements/runtime-bootstrap.txt requirements/runtime-playwright-driver.txt requirements/runtime-playwright-deps.txt /tmp/requirements/
 RUN apk add --no-cache \
         python3 \
         py3-pip \
@@ -382,19 +393,23 @@ RUN apk add --no-cache \
         harfbuzz \
         libstdc++ \
     && python3 -m venv "${VIRTUAL_ENV}" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/runtime-bootstrap.txt \
     && case "$(uname -m)" in \
          x86_64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux1_x86_64 ;; \
          aarch64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux_2_17_aarch64 ;; \
          *) echo "Unsupported architecture for Playwright: $(uname -m)" >&2; exit 1 ;; \
        esac \
-    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: \
-         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel "playwright==${PLAYWRIGHT_VERSION}" \
+    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: \
+         -r /tmp/requirements/runtime-playwright-deps.txt \
     && mv /tmp/playwright-wheel/playwright-*.whl "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --no-index --no-deps --require-hashes \
+         --find-links /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" check \
     && SITE_PACKAGES="$("${VIRTUAL_ENV}/bin/python3" -c 'import site; print(site.getsitepackages()[0])')" \
     && rm -f "${SITE_PACKAGES}/playwright/driver/node" \
-    && rm -rf /tmp/playwright-wheel \
+    && rm -rf /tmp/playwright-wheel /tmp/requirements \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" --version \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" install chromium
 ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
