@@ -20,3 +20,6 @@ compile x86_64-unknown-linux-musl runtime-bootstrap.in
 compile x86_64-unknown-linux-musl runtime-playwright-deps.in
 compile x86_64-unknown-linux-gnu runtime-playwright-driver.in --no-deps
 
+# Ubuntu dev images (glibc).
+compile x86_64-unknown-linux-gnu dev-pre-commit.in
+compile x86_64-unknown-linux-gnu dev-poetry.in
