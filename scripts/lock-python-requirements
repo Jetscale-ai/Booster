@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Regenerates the hash-locked requirements/*.txt files from requirements/*.in.
+# The Dockerfile installs these with pip --require-hashes.
+set -euo pipefail
+
+cd "$(dirname "$0")/../requirements"
+
+compile() {
+    local platform="$1" source="$2"
+    shift 2
+    uv pip compile --quiet --generate-hashes \
+        --python-version 3.12 --python-platform "${platform}" \
+        --custom-compile-command "scripts/lock-python-requirements" \
+        "$@" "${source}" -o "${source%.in}.txt"
+}
+
+# Alpine runtime (musl). The Playwright driver wheel is manylinux-only and is
+# installed without its dependencies, so it resolves against glibc.
+compile x86_64-unknown-linux-musl runtime-bootstrap.in
+compile x86_64-unknown-linux-musl runtime-playwright-deps.in
+compile x86_64-unknown-linux-gnu runtime-playwright-driver.in --no-deps
+
