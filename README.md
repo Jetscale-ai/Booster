@@ -113,6 +113,12 @@ The pre-commit hooks include:
 - **Go Formatting**: `gofmt` and `go mod tidy`
 - **Unit Tests**: Runs `go test` before commit
 
+Remote hooks in `.pre-commit-config.yaml` and `.pre-commit-config.prewarm.yaml`
+are pinned to full commit SHAs, with the release tag kept in a `# frozen:`
+comment. Git tags can be moved, so never pin a hook `rev` to a tag or branch.
+Bump hooks with `pre-commit autoupdate --freeze` and review each new SHA against
+the upstream release before merging.
+
 ### Pre-warming in Dev Images
 
 The `booster-dev` image pre-warms all pre-commit hook environments used across
