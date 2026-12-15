@@ -68,8 +68,14 @@ gh run view <run-id> --repo Jetscale-ai/Booster --log-failed
 ## 3. Namespace CI Expectations
 
 - Preferred runner profile: `namespace-profile-jetscale-build`
-- Preferred checkout: `namespacelabs/nscloud-checkout-action@v8`
-- Preferred remote builder setup: `namespacelabs/nscloud-setup-buildx-action@v0`
+- Preferred checkout: `namespacelabs/nscloud-checkout-action` (v8 series)
+- Preferred remote builder setup: `namespacelabs/nscloud-setup-buildx-action`
+  (v0 series)
+- Pin every third-party action to a full commit SHA with the release as a
+  trailing comment (`uses: owner/action@<sha> # vX.Y.Z`). Release jobs hand
+  these actions the bot and registry tokens, so a moving tag would let whoever
+  controls it run code with those credentials. Bump SHAs through reviewed
+  pull requests (Dependabot opens them weekly).
 - Opt JavaScript actions into Node 24 when possible:
   `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true`
 - Booster container images ship Node.js `24.22.1` (LTS) with npm `11.19.1`.
