@@ -308,17 +308,24 @@ ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
 # gh-act: local GitHub Actions runner (user-scoped gh extension)
+# The nektos/gh-act release is mutable, so the digests are pinned here rather
+# than fetched from the release. Update them together with GH_ACT_VERSION.
 ARG GH_ACT_VERSION=0.2.84
+ARG GH_ACT_SHA256_AMD64=6cb5a6a4300fbec03855f76ef4fd02fe90b3e9013b9e19533e2b473748acc610
+ARG GH_ACT_SHA256_ARM64=71854f251ba11b0752144730ba3e06f1d623c52f7df20c15bdb0d053469a112f
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) GH_ACT_ARCH=amd64 ;; \
-      arm64) GH_ACT_ARCH=arm64 ;; \
+      amd64) GH_ACT_ARCH=amd64; GH_ACT_SHA256="${GH_ACT_SHA256_AMD64}" ;; \
+      arm64) GH_ACT_ARCH=arm64; GH_ACT_SHA256="${GH_ACT_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    install -d -m 0755 /home/ubuntu/.local/share/gh/extensions/gh-act; \
+    GH_ACT_TMP="$(mktemp)"; \
+    trap 'rm -f "$GH_ACT_TMP"' EXIT; \
     curl -fsSL "https://github.com/nektos/gh-act/releases/download/v${GH_ACT_VERSION}/linux-${GH_ACT_ARCH}" \
-      -o /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
-    chmod 0755 /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
+      -o "$GH_ACT_TMP"; \
+    echo "${GH_ACT_SHA256}  ${GH_ACT_TMP}" | sha256sum -c -; \
+    install -d -m 0755 /home/ubuntu/.local/share/gh/extensions/gh-act; \
+    install -m 0755 "$GH_ACT_TMP" /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
     chown -R ubuntu:ubuntu /home/ubuntu/.local
 
 # Pre-warm pre-commit hook environments for faster devcontainer startup.
