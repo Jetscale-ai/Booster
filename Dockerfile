@@ -4,15 +4,37 @@
 # Node.js 24 LTS (Krypton). Node 25 is end of life and has no CVE-2026-111497 fix.
 ARG NODE_VERSION=24.22.1
 
+# Python dev tools shared by base-dev-py and base-dev-poly.
+ARG POETRY_VERSION=2.5.3
+ARG UV_VERSION=0.13.15
+ARG UV_SHA256_AMD64=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
+ARG UV_SHA256_ARM64=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767
+
 # USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
 FROM ghcr.io/jetscale-ai/thruster-dev:latest AS dev-base
 
 # Add build-essential (GCC/G++) and Starship (available to all users via /etc/profile.d)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -sS https://starship.rs/install.sh | sh -s -- -y \
-    && echo 'eval "$(starship init bash)"' >> /etc/profile.d/starship.sh
+# Third-party tools in dev images come from pinned release archives verified by
+# SHA-256. Never pipe a vendor install script to a shell here.
+ARG STARSHIP_VERSION=1.28.0
+ARG STARSHIP_SHA256_AMD64=fbb1a6b10f148b0cc7a174601430d0f29b80df2a115f2ab2cfc3b1c744df0e04
+ARG STARSHIP_SHA256_ARM64=d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential; \
+    rm -rf /var/lib/apt/lists/*; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) STARSHIP_TARGET=x86_64-unknown-linux-musl; STARSHIP_SHA256="${STARSHIP_SHA256_AMD64}" ;; \
+      arm64) STARSHIP_TARGET=aarch64-unknown-linux-musl; STARSHIP_SHA256="${STARSHIP_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-${STARSHIP_TARGET}.tar.gz" \
+      -o /tmp/starship.tar.gz; \
+    echo "${STARSHIP_SHA256}  /tmp/starship.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/starship.tar.gz -C /usr/local/bin starship; \
+    rm /tmp/starship.tar.gz; \
+    starship --version; \
+    echo 'eval "$(starship init bash)"' >> /etc/profile.d/starship.sh
 
 # USES: Jetscale Thruster (Alpine 3.22 + Hardened Runtime)
 # Inherits: tini, ca-certificates, tzdata, bash, curl
@@ -77,11 +99,29 @@ RUN npm install -g pnpm ts-node typescript@6 \
 
 # --- Py Base ---
 FROM dev-base AS base-dev-py
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip python3-venv \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -sSL https://install.python-poetry.org | python3 - \
-    && curl -Ls https://astral.sh/uv/install.sh | sh
+ARG POETRY_VERSION
+ARG UV_VERSION
+ARG UV_SHA256_AMD64
+ARG UV_SHA256_ARM64
+ENV POETRY_HOME="/opt/poetry"
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends python3 python3-pip python3-venv; \
+    rm -rf /var/lib/apt/lists/*; \
+    python3 -m venv "${POETRY_HOME}"; \
+    "${POETRY_HOME}/bin/pip" install --no-cache-dir --only-binary=:all: "poetry==${POETRY_VERSION}"; \
+    ln -s "${POETRY_HOME}/bin/poetry" /usr/local/bin/poetry; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) UV_TARGET=x86_64-unknown-linux-gnu; UV_SHA256="${UV_SHA256_AMD64}" ;; \
+      arm64) UV_TARGET=aarch64-unknown-linux-gnu; UV_SHA256="${UV_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_TARGET}.tar.gz" -o /tmp/uv.tar.gz; \
+    echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${UV_TARGET}/uv" "uv-${UV_TARGET}/uvx"; \
+    rm /tmp/uv.tar.gz; \
+    poetry --version; \
+    uv --version
 ENV PATH="/root/.local/bin:${PATH}"
 
 # --- Polyglot Base ---
@@ -125,10 +165,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 4. Python Dev Tools (Poetry & UV) — installed to shared paths
+ARG POETRY_VERSION
+ARG UV_VERSION
+ARG UV_SHA256_AMD64
+ARG UV_SHA256_ARM64
 ENV POETRY_HOME="/opt/poetry"
-RUN curl -sSL https://install.python-poetry.org | python3 - \
-    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
-    && curl -Ls https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+RUN set -eux; \
+    python3 -m venv "${POETRY_HOME}"; \
+    "${POETRY_HOME}/bin/pip" install --no-cache-dir --only-binary=:all: "poetry==${POETRY_VERSION}"; \
+    ln -s "${POETRY_HOME}/bin/poetry" /usr/local/bin/poetry; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) UV_TARGET=x86_64-unknown-linux-gnu; UV_SHA256="${UV_SHA256_AMD64}" ;; \
+      arm64) UV_TARGET=aarch64-unknown-linux-gnu; UV_SHA256="${UV_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_TARGET}.tar.gz" -o /tmp/uv.tar.gz; \
+    echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${UV_TARGET}/uv" "uv-${UV_TARGET}/uvx"; \
+    rm /tmp/uv.tar.gz; \
+    poetry --version; \
+    uv --version
 
 # ==========================================
 # 5. PLATFORM ORCHESTRATION TOOLS
@@ -139,19 +195,42 @@ RUN curl -sSL https://install.python-poetry.org | python3 - \
 RUN go install sigs.k8s.io/kind@latest \
     && mv /root/go/bin/kind /usr/local/bin/kind
 
-# Helm (via Script)
-RUN curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 && \
-    chmod 700 get_helm.sh && \
-    ./get_helm.sh && \
-    rm get_helm.sh
+# Helm (pinned release archive)
+ARG HELM_VERSION=4.3.3
+ARG HELM_SHA256_AMD64=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+ARG HELM_SHA256_ARM64=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) HELM_ARCH=amd64; HELM_SHA256="${HELM_SHA256_AMD64}" ;; \
+      arm64) HELM_ARCH=arm64; HELM_SHA256="${HELM_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${HELM_ARCH}.tar.gz" -o /tmp/helm.tar.gz; \
+    echo "${HELM_SHA256}  /tmp/helm.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/helm.tar.gz -C /usr/local/bin --strip-components=1 "linux-${HELM_ARCH}/helm"; \
+    rm /tmp/helm.tar.gz; \
+    helm version --short
 
 # Kubectl (Binary)
 RUN curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && \
     install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl && \
     rm kubectl
 
-# Tilt (via Script)
-RUN curl -fsSL https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh | bash
+# Tilt (pinned release archive)
+ARG TILT_VERSION=0.38.0
+ARG TILT_SHA256_AMD64=678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261
+ARG TILT_SHA256_ARM64=73d77eb5f1a3e7677006c2e624c0373585840d306c4c0f84d5d054c174306952
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) TILT_ARCH=x86_64; TILT_SHA256="${TILT_SHA256_AMD64}" ;; \
+      arm64) TILT_ARCH=arm64; TILT_SHA256="${TILT_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/tilt-dev/tilt/releases/download/v${TILT_VERSION}/tilt.${TILT_VERSION}.linux.${TILT_ARCH}.tar.gz" -o /tmp/tilt.tar.gz; \
+    echo "${TILT_SHA256}  /tmp/tilt.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/tilt.tar.gz -C /usr/local/bin tilt; \
+    rm /tmp/tilt.tar.gz; \
+    tilt version
 
 # ==========================================
 # 6. SECURITY & DEV WORKFLOW TOOLS
@@ -170,13 +249,37 @@ RUN set -eux; \
     curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" \
       | tar -xz -C /usr/local/bin gitleaks
 
-# Trivy (vulnerability scanner)
-RUN curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-      | sh -s -- -b /usr/local/bin
+# Trivy (vulnerability scanner, pinned release archive)
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) TRIVY_ARCH=64bit; TRIVY_SHA256="${TRIVY_SHA256_AMD64}" ;; \
+      arm64) TRIVY_ARCH=ARM64; TRIVY_SHA256="${TRIVY_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" -o /tmp/trivy.tar.gz; \
+    echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy; \
+    rm /tmp/trivy.tar.gz; \
+    trivy --version
 
-# Just (task runner)
-RUN curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh \
-      | bash -s -- --to /usr/local/bin
+# Just (task runner, pinned release archive)
+ARG JUST_VERSION=1.59.0
+ARG JUST_SHA256_AMD64=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+ARG JUST_SHA256_ARM64=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) JUST_TARGET=x86_64-unknown-linux-musl; JUST_SHA256="${JUST_SHA256_AMD64}" ;; \
+      arm64) JUST_TARGET=aarch64-unknown-linux-musl; JUST_SHA256="${JUST_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${JUST_TARGET}.tar.gz" -o /tmp/just.tar.gz; \
+    echo "${JUST_SHA256}  /tmp/just.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/just.tar.gz -C /usr/local/bin just; \
+    rm /tmp/just.tar.gz; \
+    just --version
 
 # Pre-commit (Git hook framework)
 RUN python3 -m pip install --break-system-packages pre-commit
