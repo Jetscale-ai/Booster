@@ -143,7 +143,8 @@ RUN curl -sSL https://install.python-poetry.org | python3 - \
 # ==========================================
 
 # Kind (via Go, then moved to /usr/local/bin for all users)
-RUN go install sigs.k8s.io/kind@latest \
+ARG KIND_VERSION=v0.33.0
+RUN go install "sigs.k8s.io/kind@${KIND_VERSION}" \
     && mv /root/go/bin/kind /usr/local/bin/kind
 
 # Helm (via Script)
