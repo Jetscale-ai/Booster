@@ -150,8 +150,22 @@ RUN curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/s
     install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl && \
     rm kubectl
 
-# Tilt (via Script)
-RUN curl -fsSL https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh | bash
+# Tilt (pinned release binary, SHA-256 from the release's checksums.txt).
+# Bumping the version requires updating both checksums.
+RUN set -eux; \
+    TILT_VERSION=0.38.0; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) TILT_ARCH=x86_64; TILT_SHA256=678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261 ;; \
+      arm64) TILT_ARCH=arm64;  TILT_SHA256=73d77eb5f1a3e7677006c2e624c0373585840d306c4c0f84d5d054c174306952 ;; \
+      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    tmp="$(mktemp -d)"; \
+    curl -fsSL "https://github.com/tilt-dev/tilt/releases/download/v${TILT_VERSION}/tilt.${TILT_VERSION}.linux.${TILT_ARCH}.tar.gz" \
+      -o "${tmp}/tilt.tar.gz"; \
+    echo "${TILT_SHA256}  ${tmp}/tilt.tar.gz" | sha256sum -c -; \
+    tar -xzf "${tmp}/tilt.tar.gz" -C "${tmp}" tilt; \
+    install -o root -g root -m 0755 "${tmp}/tilt" /usr/local/bin/tilt; \
+    rm -rf "${tmp}"
 
 # ==========================================
 # 6. SECURITY & DEV WORKFLOW TOOLS
