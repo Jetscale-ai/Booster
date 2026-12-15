@@ -66,7 +66,14 @@ FROM dev-base AS base-dev-go
 ARG GO_VERSION=1.26.10
 RUN curl -fL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -C /usr/local -xz
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
-RUN go install github.com/magefile/mage@latest
+# Mage is installed at the version go.mod requires, from a module zip that
+# `go mod download` has verified against go.sum.
+COPY go.mod go.sum mage-pin/
+RUN cd mage-pin \
+    && go mod download github.com/magefile/mage \
+    && go install "github.com/magefile/mage@$(go list -m -f '{{.Version}}' github.com/magefile/mage)" \
+    && cd .. \
+    && rm -rf mage-pin
 
 # --- TS Base ---
 FROM dev-base AS base-dev-ts
