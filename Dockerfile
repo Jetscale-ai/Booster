@@ -77,10 +77,18 @@ RUN npm install -g pnpm ts-node typescript@6 \
 
 # --- Py Base ---
 FROM dev-base AS base-dev-py
+# Poetry comes from a hash-locked requirements file, never a remote installer script.
+ARG POETRY_VERSION=2.5.3
+COPY scripts/poetry-requirements.txt /tmp/poetry-requirements.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -sSL https://install.python-poetry.org | python3 - \
+    && python3 -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: \
+       -r /tmp/poetry-requirements.txt \
+    && rm /tmp/poetry-requirements.txt \
+    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
+    && poetry --version | grep -F "${POETRY_VERSION}" \
     && curl -Ls https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
@@ -125,9 +133,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 4. Python Dev Tools (Poetry & UV) — installed to shared paths
+#    Poetry comes from a hash-locked requirements file, never a remote installer script.
+ARG POETRY_VERSION=2.5.3
 ENV POETRY_HOME="/opt/poetry"
-RUN curl -sSL https://install.python-poetry.org | python3 - \
+COPY scripts/poetry-requirements.txt /tmp/poetry-requirements.txt
+RUN python3 -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: \
+       -r /tmp/poetry-requirements.txt \
+    && rm /tmp/poetry-requirements.txt \
     && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
+    && poetry --version | grep -F "${POETRY_VERSION}" \
     && curl -Ls https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 
 # ==========================================
