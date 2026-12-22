@@ -67,14 +67,14 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - name: Checkout
-        uses: namespacelabs/nscloud-checkout-action@v8
+        uses: namespacelabs/nscloud-checkout-action@def520b6c21233362f09c9ceda4352c51cceca26 # v8.2.2
         with:
           fetch-depth: 0
           token: ${{ secrets.JETSCALEBOT_GITHUB_TOKEN != '' && secrets.JETSCALEBOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           ref: ${{ github.ref }}
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.26.10"
           cache: false
@@ -160,7 +160,7 @@ jobs:
 
       - name: Login to GHCR
         if: steps.semrel.outputs.version != '' || steps.local_check.outputs.is_local == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ inputs.registry_username != '' && inputs.registry_username || (secrets.JETSCALEBOT_GITHUB_TOKEN != '' && 'jetscalebot' || github.actor) }}
@@ -168,14 +168,14 @@ jobs:
 
       - name: Login to Docker Hub
         if: (steps.semrel.outputs.version != '' || steps.local_check.outputs.is_local == 'true') && inputs.publish_to_dockerhub && steps.check_secrets.outputs.has_dockerhub == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Setup Docker Buildx
         if: steps.semrel.outputs.version != '' || steps.local_check.outputs.is_local == 'true'
-        uses: namespacelabs/nscloud-setup-buildx-action@v0
+        uses: namespacelabs/nscloud-setup-buildx-action@d059ed7184f0bc7c8b27e8810cea153d02bcc6dd # v0.0.23
         with:
           wait-for-builder: true
 
