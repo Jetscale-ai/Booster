@@ -178,8 +178,12 @@ RUN curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/
 RUN curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh \
       | bash -s -- --to /usr/local/bin
 
-# Pre-commit (Git hook framework)
-RUN python3 -m pip install --break-system-packages pre-commit
+# Pre-commit (Git hook framework). Versions and wheel hashes for pre-commit and
+# every dependency are pinned in pre-commit-requirements.txt.
+COPY pre-commit-requirements.txt /tmp/pre-commit-requirements.txt
+RUN python3 -m pip install --break-system-packages --no-cache-dir \
+      --require-hashes --only-binary=:all: -r /tmp/pre-commit-requirements.txt \
+    && rm /tmp/pre-commit-requirements.txt
 
 # Clean up
 RUN rm -rf /root/.cache /root/go /go/pkg/mod
