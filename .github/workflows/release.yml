@@ -94,9 +94,16 @@ jobs:
             echo "suffix=" >> "$GITHUB_OUTPUT"
           fi
 
+      # semantic-release and its plugins run with the release token, so every
+      # binary is pinned to a GitHub release asset and checked against a
+      # SHA-256 recorded here before it is installed. Plugins are pre-seeded
+      # into .semrel so the CLI never fetches one from the plugin registry.
+      # To upgrade, take the digests from each release's checksums.txt.
       - name: Install semantic-release CLI
         if: steps.local_check.outputs.is_local != 'true'
         run: |
+          set -euo pipefail
+
           case "$(uname -m)" in
             x86_64|amd64) SEMREL_ARCH="amd64" ;;
             aarch64|arm64) SEMREL_ARCH="arm64" ;;
@@ -106,9 +113,41 @@ jobs:
               ;;
           esac
 
-          curl -fsSL "https://get-release.xyz/semantic-release/linux/${SEMREL_ARCH}" \
-            -o /usr/local/bin/semantic-release
-          chmod +x /usr/local/bin/semantic-release
+          # repo version sha256-amd64 sha256-arm64 [plugin-dir]
+          ASSETS="
+          semantic-release 2.31.0 b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3 74fb627a2ec43a97986bcae43830b146c24c711b15e5db7cc2f89e205548045c
+          condition-github 1.11.0 768ea08b520e2dee2f082b3f92d3c3c81a31bd586822a6dabd74d1dc8db0873d 24dcdc5302cd8e20a3af7c4c8de0ead6dc26b3f650dfd857c677abf70914bced condition-github
+          provider-github 1.19.0 71bdcfdc169f3d9d9b8ea4f8b7f077dfa6725775073f2b9df6dc71f28c338509 c1eeea781b965e0e4036fb030b77516ff3af864cc70f2d12e5d499f9471ed3e0 provider-github
+          commit-analyzer-cz 1.15.0 992632c67f20338ff76dc81d7672f5eca51b8df3b690e5d0eb35ea4cf0a2de61 6f6ae6c1ed0b1374edf614a1220f50fe1ec34d2a1c073d1f948b23969edb17db commit-analyzer-default
+          changelog-generator-default 1.15.0 166ba31b826f5e60d1b53a1190b2340e989295f35a28c45d668be1679b9b18ff 990c79b54b0c609dfb343d29c1f6ed02b667cdd5f7657d83604635792e7efc75 changelog-generator-default
+          files-updater-npm 1.11.0 d2b91f66d2808de739bc9bda1ac1fc9287aeb4c44d137dcb68202c2c96da42d0 95a56a65e3e414c110e6b9fb42fc9e6453899a8cd2e287477506cdfb9e1d5596 files-updater-npm
+          "
+
+          DOWNLOAD_DIR="$(mktemp -d)"
+          rm -rf .semrel
+
+          while read -r REPO VERSION SHA_AMD64 SHA_ARM64 PLUGIN_DIR; do
+            [[ -n "${REPO}" ]] || continue
+            if [[ "${SEMREL_ARCH}" == "amd64" ]]; then
+              EXPECTED="${SHA_AMD64}"
+            else
+              EXPECTED="${SHA_ARM64}"
+            fi
+            ASSET="${REPO}_v${VERSION}_linux_${SEMREL_ARCH}"
+            curl -fsSL --proto '=https' --tlsv1.2 \
+              "https://github.com/go-semantic-release/${REPO}/releases/download/v${VERSION}/${ASSET}" \
+              -o "${DOWNLOAD_DIR}/${ASSET}"
+            echo "${EXPECTED}  ${DOWNLOAD_DIR}/${ASSET}" | sha256sum --check --strict --quiet -
+
+            if [[ -z "${PLUGIN_DIR:-}" ]]; then
+              install -m 0755 "${DOWNLOAD_DIR}/${ASSET}" /usr/local/bin/semantic-release
+            else
+              install -D -m 0755 "${DOWNLOAD_DIR}/${ASSET}" \
+                ".semrel/linux_${SEMREL_ARCH}/${PLUGIN_DIR}/${VERSION}/${ASSET}"
+            fi
+          done <<< "${ASSETS}"
+
+          rm -rf "${DOWNLOAD_DIR}"
 
       - name: Semantic Release
         id: semrel
@@ -118,9 +157,17 @@ jobs:
         run: |
           rm -f .version
 
+          # Exact plugin versions match the pre-seeded copies, so a .semrelrc
+          # cannot select a plugin that would be fetched from the registry.
           semantic-release \
             --allow-no-changes \
             --version-file \
+            --ci-condition "github@=1.11.0" \
+            --provider "github@=1.19.0" \
+            --commit-analyzer "default@=1.15.0" \
+            --changelog-generator "default@=1.15.0" \
+            --files-updater "npm@=1.11.0" \
+            --hooks "" \
             --token "${GITHUB_TOKEN}"
 
           if [[ -f .version ]]; then
