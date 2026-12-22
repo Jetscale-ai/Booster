@@ -4,11 +4,15 @@ set -e
 # Expected Versions (Update these when bumping Dockerfile ARGs)
 EXPECTED_GO_MAJOR="1"
 EXPECTED_GO_MINOR="26"
-# Node 24.22.1 or later on the 24 LTS line (CVE-2026-111497). Node 25 has no fix.
+# Node 24.23.0 or later on the 24 LTS line (CVE-2026-111497, and npm 11.21.3 below).
+# Node 25 has no fix.
 EXPECTED_NODE_MAJOR="24"
-EXPECTED_NODE_MINOR="22"
-EXPECTED_NODE_PATCH="1"
+EXPECTED_NODE_MINOR="23"
+EXPECTED_NODE_PATCH="0"
+# npm 11.21.3 or later on the 11 line bundles http-cache-semantics 4.3.0 (CVE-2026-93750).
 EXPECTED_NPM_MAJOR="11"
+EXPECTED_NPM_MINOR="21"
+EXPECTED_NPM_PATCH="3"
 EXPECTED_PYTHON_MAJOR="3"
 
 echo "Auditing toolchain versions..."
@@ -31,7 +35,7 @@ fi
 
 # --- NODE CHECK ---
 if command -v node >/dev/null 2>&1; then
-  NODE_FULL=$(node --version) # e.g., v24.22.1
+  NODE_FULL=$(node --version) # e.g., v24.23.0
   NODE_VER=${NODE_FULL#v}
   IFS='.' read -r N_MAJ N_MIN N_PAT <<< "$NODE_VER"
 
@@ -49,13 +53,15 @@ fi
 
 # --- NPM CHECK ---
 if command -v npm >/dev/null 2>&1; then
-  NPM_FULL=$(npm --version) # e.g., 11.19.1
+  NPM_FULL=$(npm --version) # e.g., 11.21.3
   IFS='.' read -r NPM_MAJ NPM_MIN NPM_PAT <<< "$NPM_FULL"
 
-  if [[ "$NPM_MAJ" == "$EXPECTED_NPM_MAJOR" ]]; then
-    echo "npm: $NPM_FULL (matches ${EXPECTED_NPM_MAJOR})"
+  if [[ "$NPM_MAJ" == "$EXPECTED_NPM_MAJOR" ]] && \
+    (( 10#$NPM_MIN > 10#$EXPECTED_NPM_MINOR || \
+      (10#$NPM_MIN == 10#$EXPECTED_NPM_MINOR && 10#$NPM_PAT >= 10#$EXPECTED_NPM_PATCH) )); then
+    echo "npm: $NPM_FULL (>= ${EXPECTED_NPM_MAJOR}.${EXPECTED_NPM_MINOR}.${EXPECTED_NPM_PATCH})"
   else
-    echo "npm: found $NPM_FULL, expected major ${EXPECTED_NPM_MAJOR}"
+    echo "npm: found $NPM_FULL, expected ${EXPECTED_NPM_MAJOR} >= ${EXPECTED_NPM_MAJOR}.${EXPECTED_NPM_MINOR}.${EXPECTED_NPM_PATCH}"
     exit 1
   fi
 else

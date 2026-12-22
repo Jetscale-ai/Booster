@@ -2,7 +2,9 @@
 # 0. Global Setup
 # ==========================================
 # Node.js 24 LTS (Krypton). Node 25 is end of life and has no CVE-2026-111497 fix.
-ARG NODE_VERSION=24.22.1
+# 24.23.0 is the first 24.x that bundles npm 11.21.3 (http-cache-semantics 4.3.0,
+# CVE-2026-93750). 24.24.0 has no alpine3.23 tag, which node-alpine below needs.
+ARG NODE_VERSION=24.23.0
 
 # USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
 FROM ghcr.io/jetscale-ai/thruster-dev:latest AS dev-base
@@ -39,7 +41,7 @@ RUN set -eux; \
     echo "libbrotli1 ${ver} satisfies >= 1.0.9-2+deb12u1"; \
     rm -rf /var/lib/apt/lists/*
 
-# 24.22.1 dropped the alpine3.22 tag (oldest published variant is 3.23).
+# 24.x releases since 24.22.1 have no alpine3.22 tag (oldest published variant is 3.23).
 # Only /usr/local is copied onto Thruster's Alpine 3.22 runtime. The official
 # musl build bundles Brotli and links libstdc++/libgcc, installed below.
 FROM node:${NODE_VERSION}-alpine3.23 AS node-alpine
