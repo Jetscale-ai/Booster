@@ -84,6 +84,8 @@ jobs:
   downstream dispatch.
 - `.semrelrc`: Configuration for `go-semantic-release`.
 - `.pre-commit-config.yaml`: Pre-commit hooks for code quality.
+- `pre-commit-requirements.txt`: Hash-pinned pre-commit and dependencies
+  installed into the `booster-dev` image.
 - `.golangci.yml`: Go linter configuration.
 
 ### Pre-commit Setup
