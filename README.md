@@ -83,6 +83,11 @@ jobs:
 - `.github/workflows/booster-release.yml`: Top-level release entrypoint and
   downstream dispatch.
 - `.semrelrc`: Configuration for `go-semantic-release`.
+- `requirements/`: Hash-locked Python packages that the `Dockerfile` installs
+  with `pip --require-hashes` (pip/setuptools/wheel and Playwright in
+  `booster-py`, Poetry and pre-commit in the dev images). Edit the `.in` files,
+  then run `scripts/lock-python-requirements` (needs `uv`) to regenerate the
+  `.txt` locks.
 - `.pre-commit-config.yaml`: Pre-commit hooks for code quality.
 - `.golangci.yml`: Go linter configuration.
 
