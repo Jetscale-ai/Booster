@@ -3,8 +3,12 @@
   "image": "ghcr.io/jetscale-ai/booster-dev:latest",
   "features": {
     // Enable Docker-from-Docker to allow building the Booster images themselves
-    // and running 'gh act' (which needs the docker socket)
-    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+    // and running 'gh act' (which needs the docker socket).
+    // Pinned by digest (release 1.10.3): the install script runs as root with
+    // the host docker socket, so a floating tag would let whoever can publish
+    // it run code on the developer host. Bump by resolving a new release's
+    // manifest digest.
+    "ghcr.io/devcontainers/features/docker-outside-of-docker@sha256:b499ed838d362615b0681c2eca96525b009ecdbc1f2679351930b10fd3894bcd": {
       "version": "latest",
       "enableNonRootDocker": "true",
       "moby": "false"
