@@ -7,7 +7,7 @@ repos:
   # Standard Hygiene Hooks (used by ALL repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -22,7 +22,7 @@ repos:
   # Secrets Detection (used by ALL repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
     hooks:
       - id: gitleaks
 
@@ -30,7 +30,7 @@ repos:
   # Markdown Linting (used by 8 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.22.1
+    rev: 996abf60411a8d954288ac9856aae7602b80cbda # frozen: v0.22.1
     hooks:
       - id: markdownlint-cli2
 
@@ -38,7 +38,7 @@ repos:
   # Shell Script Linting (used by 7 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1
+    rev: 745eface02aef23e168a8afb6b5737818efbea95 # frozen: v0.11.0.1
     hooks:
       - id: shellcheck
 
@@ -46,7 +46,7 @@ repos:
   # Python Linting + Formatting (used by 4 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.12
+    rev: 6fec9b7edb08fd9989088709d864a7826dc74e80 # frozen: v0.15.12
     hooks:
       - id: ruff
       - id: ruff-format
@@ -55,7 +55,7 @@ repos:
   # Spell Checking (used by 3 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/codespell-project/codespell
-    rev: v2.4.2
+    rev: 2ccb47ff45ad361a21071a7eedda4c37e6ae8c5a # frozen: v2.4.2
     hooks:
       - id: codespell
 
@@ -63,7 +63,7 @@ repos:
   # Dockerfile Linting (used by 3 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/AleksaC/hadolint-py
-    rev: v2.14.0
+    rev: 458cb25edf664682e3e856a53a2f9af33e068297 # frozen: v2.14.0
     hooks:
       - id: hadolint
 
@@ -71,7 +71,7 @@ repos:
   # YAML Formatting (used by 2 repos)
   # ------------------------------------------------------------------
   - repo: https://github.com/google/yamlfmt
-    rev: v0.21.0
+    rev: 21ca5323a9c87ee37a434e0ca908efc0a89daa07 # frozen: v0.21.0
     hooks:
       - id: yamlfmt
 
@@ -79,7 +79,7 @@ repos:
   # GitHub Actions Linting (used by 1 repo)
   # ------------------------------------------------------------------
   - repo: https://github.com/rhysd/actionlint
-    rev: v1.7.12
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
     hooks:
       - id: actionlint
 
@@ -88,12 +88,12 @@ repos:
   # Note: golangci-lint downloads its own binary, pre-warming helps
   # ------------------------------------------------------------------
   - repo: https://github.com/golangci/golangci-lint
-    rev: v2.12.0
+    rev: 7761527a420afc542a699aa5069475785700c2b7 # frozen: v2.12.0
     hooks:
       - id: golangci-lint
 
   - repo: https://github.com/tekwizely/pre-commit-golang
-    rev: v1.0.0-rc.4
+    rev: f298c082154b2cb239fac06a4f452368e66e66dd # frozen: v1.0.0-rc.4
     hooks:
       - id: go-fmt
       - id: go-mod-tidy
