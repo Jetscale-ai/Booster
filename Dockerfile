@@ -108,16 +108,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # 2c. Namespace Devbox + Namespace CLI (nsc)
 ARG DEVBOX_VERSION=0.0.120
 ARG NSC_VERSION=0.0.490
+# SHA-256 of the pinned release archives. Update together with the versions.
+ARG DEVBOX_SHA256_AMD64=e8c26c8d6ba9724803750458318c5ac3d9e6a0b8b7adf0d6a194968d025619d7
+ARG DEVBOX_SHA256_ARM64=85502f94bf92216c5cc59aaee48753da25661af59a79aebc42f3b4dd12a1af67
+ARG NSC_SHA256_AMD64=114a768fac4f377960cdbe0f2eacb7562ac1241ec9550209f7fa6559c97f28a8
+ARG NSC_SHA256_ARM64=6d20f142ad52c318e676f6afc199cf0b4b75e762ad45b498a5423432fd1dba58
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) ARCH=amd64 ;; \
-      arm64) ARCH=arm64 ;; \
+      amd64) ARCH=amd64; DEVBOX_SHA256="${DEVBOX_SHA256_AMD64}"; NSC_SHA256="${NSC_SHA256_AMD64}" ;; \
+      arm64) ARCH=arm64; DEVBOX_SHA256="${DEVBOX_SHA256_ARM64}"; NSC_SHA256="${NSC_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    curl -fsSL "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin devbox; \
-    curl -fsSL "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin nsc; \
+    tmp="$(mktemp -d)"; \
+    curl -fsSL -o "${tmp}/devbox.tar.gz" \
+      "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz"; \
+    curl -fsSL -o "${tmp}/nsc.tar.gz" \
+      "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz"; \
+    printf '%s  %s\n%s  %s\n' \
+      "${DEVBOX_SHA256}" "${tmp}/devbox.tar.gz" \
+      "${NSC_SHA256}" "${tmp}/nsc.tar.gz" | sha256sum -c -; \
+    tar -xzf "${tmp}/devbox.tar.gz" -C /usr/local/bin devbox; \
+    tar -xzf "${tmp}/nsc.tar.gz" -C /usr/local/bin nsc; \
+    rm -rf "${tmp}"; \
     test -x /usr/local/bin/devbox; \
     nsc version
 
