@@ -68,7 +68,12 @@ FROM dev-base AS base-dev-go
 ARG GO_VERSION=1.26.10
 RUN curl -fL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -C /usr/local -xz
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
-RUN go install github.com/magefile/mage@latest
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG MAGE_VERSION=v1.17.2
+ARG MAGE_MODULE_SUM=h1:fyXVu1eadI8Ap1HCCNgEhJ5McIWiYhLR8uol64ZZc40=
+RUN go mod download -json github.com/magefile/mage@${MAGE_VERSION} \
+      | grep -qF "\"Sum\": \"${MAGE_MODULE_SUM}\"" \
+    && go install github.com/magefile/mage@${MAGE_VERSION}
 
 # --- TS Base ---
 FROM dev-base AS base-dev-ts
@@ -138,7 +143,12 @@ RUN curl -sSL https://install.python-poetry.org | python3 - \
 # ==========================================
 
 # Kind (via Go, then moved to /usr/local/bin for all users)
-RUN go install sigs.k8s.io/kind@latest \
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG KIND_VERSION=v0.33.0
+ARG KIND_MODULE_SUM=h1:AjvDv3vOygb/VKLVQW87lfktIBzkxR8Ump9DjxC8+Lk=
+RUN go mod download -json sigs.k8s.io/kind@${KIND_VERSION} \
+      | grep -qF "\"Sum\": \"${KIND_MODULE_SUM}\"" \
+    && go install sigs.k8s.io/kind@${KIND_VERSION} \
     && mv /root/go/bin/kind /usr/local/bin/kind
 
 # Helm (via Script)
