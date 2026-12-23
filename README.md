@@ -21,6 +21,11 @@ Based on **[Jetscale Thruster Dev](https://github.com/Jetscale-ai/Thruster)**
 `devbox`, and `nsc`. Intended for: **CI Build Jobs**, **DevContainers**, **Local
 Development**.
 
+The Node.js CLIs (`pnpm`, `ts-node`, `tsc`) are pinned in
+`tools/node/package.json` and installed from `tools/node/package-lock.json` with
+`npm ci --ignore-scripts`. Bump them by editing `package.json` and regenerating
+the lockfile with `npm install --package-lock-only --ignore-scripts`.
+
 - `ghcr.io/jetscale-ai/booster-dev` (Polyglot)
 - `ghcr.io/jetscale-ai/booster-go-dev`
 - `ghcr.io/jetscale-ai/booster-ts-dev`

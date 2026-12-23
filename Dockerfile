@@ -73,9 +73,19 @@ RUN go install github.com/magefile/mage@latest
 # --- TS Base ---
 FROM dev-base AS base-dev-ts
 COPY --from=node-linux /usr/local/ /usr/local/
+# Every package comes from tools/node/package-lock.json at an exact version and
+# integrity hash. Lifecycle scripts stay off, so pnpm runs its pinned native
+# binary through its Node.js placeholder instead of install.js swapping it in.
 # ts-node 10.9.2 reads typescript.sys, which TypeScript 7 removed.
-RUN npm install -g pnpm ts-node typescript@6 \
-    && rm -rf /var/lib/apt/lists/*
+COPY tools/node/package.json tools/node/package-lock.json /opt/node-tools/
+RUN set -eux; \
+    cd /opt/node-tools; \
+    npm ci --ignore-scripts --no-audit --no-fund; \
+    for bin in pnpm pn pnpx pnx tsc tsserver ts-node ts-node-cwd ts-node-esm \
+      ts-node-script ts-node-transpile-only ts-script; do \
+      ln -s "/opt/node-tools/node_modules/.bin/${bin}" "/usr/local/bin/${bin}"; \
+    done; \
+    rm -rf /root/.npm
 
 # --- Py Base ---
 FROM dev-base AS base-dev-py
