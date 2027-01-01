@@ -1,0 +1,41 @@
+name: PR Docker Build Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  docker-build:
+    name: Verify Dockerfile build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build Booster image (read-only)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: booster
+          push: false
+          build-args: |
+            JETSCALE_VERSION=0.0.0-pr
+            JETSCALE_GIT_SHA=${{ github.sha }}
+            JETSCALE_BUILD_TIME=1970-01-01T00:00:00Z
+          cache-from: type=gha,scope=pr-booster
+          cache-to: type=gha,mode=max,scope=pr-booster
