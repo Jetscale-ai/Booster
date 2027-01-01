@@ -10,7 +10,7 @@ provides:
 
 ## Images
 
-We publish two families of images to GHCR and Docker Hub:
+We publish two families of stable images to GHCR and Docker Hub:
 
 ### 1. Dev Images (`-dev`)
 
@@ -35,7 +35,7 @@ toolchain for JavaScript workloads.
 
 - `ghcr.io/jetscale-ai/booster`
 - `ghcr.io/jetscale-ai/booster-go`
-- `ghcr.io/jetscale-ai/booster-ts`
+- `ghcr.io/jetscale-ai/booster-js`
 - `ghcr.io/jetscale-ai/booster-py`
 
 ## The Golden Path: Reusable CI/CD
@@ -185,6 +185,13 @@ into the workspace.
   and keeps GitHub Actions JavaScript runtime pinning separate from the shipped
   container toolchain. Booster images currently publish Node.js 24.23.0 with npm
   11.21.3.
+
+### Unstable candidates
+
+The [unstable release runbook](docs/unstable-release.md) describes the separate
+GHCR-only lane, its version format, and how to validate with a specific Thruster
+prerelease. Stable Booster continues to use the stable Thruster images and does
+not consume the candidate override.
 
 ## Local Testing (act)
 

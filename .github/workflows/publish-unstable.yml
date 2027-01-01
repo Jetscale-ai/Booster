@@ -1,0 +1,66 @@
+name: Publish unstable images
+
+on:
+  workflow_run:
+    workflows: [Validate unstable images]
+    branches: [unstable]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish verified GHCR images and prerelease
+    if: >-
+      github.repository == 'Jetscale-ai/Booster' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.head_branch == 'unstable' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: booster-unstable-publication
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      SOURCE_RUN: ${{ github.event.workflow_run.id }}
+      SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify validator provenance and current source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.path }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ && "$SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SOURCE_WORKFLOW" == '.github/workflows/validate-unstable.yml' ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/unstable" --jq '.object.sha')
+          [[ "$current" == "$SOURCE_SHA" ]] || { echo 'Unstable tip changed; not publishing.' >&2; exit 1; }
+          for path in "$SOURCE_WORKFLOW" scripts/resolve-thruster.sh; do
+            expected=$(git rev-parse "HEAD:$path")
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$SOURCE_SHA" --jq '.sha')
+            [[ "$expected" == "$actual" ]] || { echo "$path differs from main; not publishing." >&2; exit 1; }
+          done
+      - name: Download the exact tested image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: booster-images-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/tested-images
+          digest-mismatch: error
+      - name: Publish the candidate and record provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-unstable.sh "$RUNNER_TEMP/tested-images/booster-images.tar.gz"

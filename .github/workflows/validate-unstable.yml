@@ -1,0 +1,92 @@
+name: Validate unstable images
+
+on:
+  push:
+    branches: [unstable]
+  workflow_dispatch:
+    inputs:
+      thruster_prerelease:
+        description: "Exact Thruster prerelease tag; leave empty to use the latest stable release"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: booster-unstable-validation
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Run Go and release-script tests
+    if: github.repository == 'Jetscale-ai/Booster' && github.ref == 'refs/heads/unstable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -count=1 ./...
+      - run: python3 -B -m unittest discover -s test -p test_unstable_release.py -v
+
+  build:
+    name: Build and smoke-test all eight images
+    if: github.repository == 'Jetscale-ai/Booster' && github.ref == 'refs/heads/unstable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the Thruster image pair
+        id: thruster
+        env:
+          THRUSTER_PRERELEASE: ${{ inputs.thruster_prerelease || '' }}
+        run: |
+          set -euo pipefail
+          bash scripts/resolve-thruster.sh "$THRUSTER_PRERELEASE" |
+            jq -r 'to_entries[] | "\(.key)=\(.value)"' >> "$GITHUB_OUTPUT"
+      - name: Build and archive the tested targets
+        env:
+          THRUSTER_RELEASE: ${{ steps.thruster.outputs.release }}
+          THRUSTER_RUNTIME_IMAGE: ${{ steps.thruster.outputs.runtime }}
+          THRUSTER_DEV_IMAGE: ${{ steps.thruster.outputs.dev }}
+        run: |
+          set -euo pipefail
+          targets=(booster booster-dev booster-go booster-go-dev booster-js booster-ts-dev booster-py booster-py-dev)
+          images=()
+          build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          for target in "${targets[@]}"; do
+            images+=("booster-candidate:$target")
+            docker buildx build --platform linux/amd64 --load --provenance=false \
+              --target "$target" --tag "booster-candidate:$target" \
+              --build-arg "THRUSTER_RUNTIME_IMAGE=$THRUSTER_RUNTIME_IMAGE" \
+              --build-arg "THRUSTER_DEV_IMAGE=$THRUSTER_DEV_IMAGE" \
+              --build-arg "JETSCALE_VERSION=0.0.0-candidate.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+              --build-arg "JETSCALE_GIT_SHA=$GITHUB_SHA" --build-arg "JETSCALE_BUILD_TIME=$build_time" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "ai.jetscale.thruster.release=$THRUSTER_RELEASE" \
+              --label "ai.jetscale.thruster.runtime=$THRUSTER_RUNTIME_IMAGE" \
+              --label "ai.jetscale.thruster.dev=$THRUSTER_DEV_IMAGE" .
+          done
+          # One archive shares common layers across targets. The Dockerfile runs each target's smoke checks.
+          docker image save "${images[@]}" | gzip -1 > "$RUNNER_TEMP/booster-images.tar.gz"
+          du -h "$RUNNER_TEMP/booster-images.tar.gz"
+          df -h "$RUNNER_TEMP"
+      - name: Upload the tested images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: booster-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/booster-images.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
