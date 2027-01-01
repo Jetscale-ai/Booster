@@ -33,3 +33,11 @@ go.work.sum
 
 # Secrets
 .secrets
+
+# Local projections generated from the sibling Governance checkout.
+/.agents/*
+!/.agents/AGENTS.md
+!/.agents/imports.json
+/.claude/
+/.codex/
+/.cursor/
