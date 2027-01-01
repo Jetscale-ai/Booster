@@ -5,9 +5,11 @@
 # 24.23.0 is the first 24.x that bundles npm 11.21.3 (http-cache-semantics 4.3.0,
 # CVE-2026-93750). 24.24.0 has no alpine3.23 tag, which node-alpine below needs.
 ARG NODE_VERSION=24.23.0
+ARG THRUSTER_DEV_IMAGE=ghcr.io/jetscale-ai/thruster-dev:latest
+ARG THRUSTER_RUNTIME_IMAGE=ghcr.io/jetscale-ai/thruster:latest
 
 # USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
-FROM ghcr.io/jetscale-ai/thruster-dev:latest AS dev-base
+FROM ${THRUSTER_DEV_IMAGE} AS dev-base
 
 # Add build-essential (GCC/G++) and Starship (available to all users via /etc/profile.d)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -18,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # USES: Jetscale Thruster (Alpine 3.22 + Hardened Runtime)
 # Inherits: tini, ca-certificates, tzdata, bash, curl
-FROM ghcr.io/jetscale-ai/thruster:latest AS runtime-base
+FROM ${THRUSTER_RUNTIME_IMAGE} AS runtime-base
 # System libbrotli for curl and other apk consumers. CVE-2026-111497.
 RUN set -eux; \
     apk add --no-cache --upgrade brotli-libs; \
