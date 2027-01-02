@@ -21,6 +21,11 @@ Based on **[Jetscale Thruster Dev](https://github.com/Jetscale-ai/Thruster)**
 `devbox`, and `nsc`. Intended for: **CI Build Jobs**, **DevContainers**, **Local
 Development**.
 
+The Node.js CLIs (`pnpm`, `ts-node`, `tsc`) are pinned in
+`tools/node/package.json` and installed from `tools/node/package-lock.json` with
+`npm ci --ignore-scripts`. Bump them by editing `package.json` and regenerating
+the lockfile with `npm install --package-lock-only --ignore-scripts`.
+
 - `ghcr.io/jetscale-ai/booster-dev` (Polyglot)
 - `ghcr.io/jetscale-ai/booster-go-dev`
 - `ghcr.io/jetscale-ai/booster-ts-dev`
@@ -83,6 +88,11 @@ jobs:
 - `.github/workflows/booster-release.yml`: Top-level release entrypoint and
   downstream dispatch.
 - `.semrelrc`: Configuration for `go-semantic-release`.
+- `requirements/`: Hash-locked Python packages that the `Dockerfile` installs
+  with `pip --require-hashes` (pip/setuptools/wheel and Playwright in
+  `booster-py`, Poetry and pre-commit in the dev images). Edit the `.in` files,
+  then run `scripts/lock-python-requirements` (needs `uv`) to regenerate the
+  `.txt` locks.
 - `.pre-commit-config.yaml`: Pre-commit hooks for code quality.
 - `.golangci.yml`: Go linter configuration.
 
@@ -112,6 +122,12 @@ The pre-commit hooks include:
 - **Go Linting**: `golangci-lint` with auto-fix enabled
 - **Go Formatting**: `gofmt` and `go mod tidy`
 - **Unit Tests**: Runs `go test` before commit
+
+Remote hooks in `.pre-commit-config.yaml` and `.pre-commit-config.prewarm.yaml`
+are pinned to full commit SHAs, with the release tag kept in a `# frozen:`
+comment. Git tags can be moved, so never pin a hook `rev` to a tag or branch.
+Bump hooks with `pre-commit autoupdate --freeze` and review each new SHA against
+the upstream release before merging.
 
 ### Pre-warming in Dev Images
 
