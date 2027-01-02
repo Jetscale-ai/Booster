@@ -1,0 +1,11 @@
+{
+  "name": "booster-node-tools",
+  "private": true,
+  "description": "Node.js CLIs installed into the Booster dev images. Versions are exact and package-lock.json pins every transitive package by integrity hash.",
+  "dependencies": {
+    "@types/node": "24.19.5",
+    "pnpm": "12.29.0",
+    "ts-node": "10.9.2",
+    "typescript": "6.0.3"
+  }
+}
