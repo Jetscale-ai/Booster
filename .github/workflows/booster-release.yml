@@ -78,6 +78,7 @@ jobs:
           fi
 
   release:
+    if: github.ref == 'refs/heads/main'
     needs: summarize-upstream
     permissions:
       contents: write

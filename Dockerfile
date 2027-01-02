@@ -5,9 +5,11 @@
 # 24.23.0 is the first 24.x that bundles npm 11.21.3 (http-cache-semantics 4.3.0,
 # CVE-2026-93750). 24.24.0 has no alpine3.23 tag, which node-alpine below needs.
 ARG NODE_VERSION=24.23.0
+ARG THRUSTER_DEV_IMAGE=ghcr.io/jetscale-ai/thruster-dev:latest
+ARG THRUSTER_RUNTIME_IMAGE=ghcr.io/jetscale-ai/thruster:latest
 
 # USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
-FROM ghcr.io/jetscale-ai/thruster-dev:latest AS dev-base
+FROM ${THRUSTER_DEV_IMAGE} AS dev-base
 
 # Add build-essential (GCC/G++) and Starship (available to all users via /etc/profile.d)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -18,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # USES: Jetscale Thruster (Alpine 3.22 + Hardened Runtime)
 # Inherits: tini, ca-certificates, tzdata, bash, curl
-FROM ghcr.io/jetscale-ai/thruster:latest AS runtime-base
+FROM ${THRUSTER_RUNTIME_IMAGE} AS runtime-base
 # System libbrotli for curl and other apk consumers. CVE-2026-111497.
 RUN set -eux; \
     apk add --no-cache --upgrade brotli-libs; \
@@ -68,21 +70,40 @@ FROM dev-base AS base-dev-go
 ARG GO_VERSION=1.26.10
 RUN curl -fL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -C /usr/local -xz
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
-RUN go install github.com/magefile/mage@latest
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG MAGE_VERSION=v1.17.2
+ARG MAGE_MODULE_SUM=h1:fyXVu1eadI8Ap1HCCNgEhJ5McIWiYhLR8uol64ZZc40=
+RUN go mod download -json github.com/magefile/mage@${MAGE_VERSION} \
+      | grep -qF "\"Sum\": \"${MAGE_MODULE_SUM}\"" \
+    && go install github.com/magefile/mage@${MAGE_VERSION}
 
 # --- TS Base ---
 FROM dev-base AS base-dev-ts
 COPY --from=node-linux /usr/local/ /usr/local/
+# Every package comes from tools/node/package-lock.json at an exact version and
+# integrity hash. Lifecycle scripts stay off, so pnpm runs its pinned native
+# binary through its Node.js placeholder instead of install.js swapping it in.
 # ts-node 10.9.2 reads typescript.sys, which TypeScript 7 removed.
-RUN npm install -g pnpm ts-node typescript@6 \
-    && rm -rf /var/lib/apt/lists/*
+COPY tools/node/package.json tools/node/package-lock.json /opt/node-tools/
+RUN set -eux; \
+    cd /opt/node-tools; \
+    npm ci --ignore-scripts --no-audit --no-fund; \
+    for bin in pnpm pn pnpx pnx tsc tsserver ts-node ts-node-cwd ts-node-esm \
+      ts-node-script ts-node-transpile-only ts-script; do \
+      ln -s "/opt/node-tools/node_modules/.bin/${bin}" "/usr/local/bin/${bin}"; \
+    done; \
+    rm -rf /root/.npm
 
 # --- Py Base ---
 FROM dev-base AS base-dev-py
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -sSL https://install.python-poetry.org | python3 - \
+    && python3 -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
+    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
+    && rm -rf /tmp/requirements \
     && curl -Ls https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
@@ -108,16 +129,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # 2c. Namespace Devbox + Namespace CLI (nsc)
 ARG DEVBOX_VERSION=0.0.120
 ARG NSC_VERSION=0.0.490
+# SHA-256 of the pinned release archives. Update together with the versions.
+ARG DEVBOX_SHA256_AMD64=e8c26c8d6ba9724803750458318c5ac3d9e6a0b8b7adf0d6a194968d025619d7
+ARG DEVBOX_SHA256_ARM64=85502f94bf92216c5cc59aaee48753da25661af59a79aebc42f3b4dd12a1af67
+ARG NSC_SHA256_AMD64=114a768fac4f377960cdbe0f2eacb7562ac1241ec9550209f7fa6559c97f28a8
+ARG NSC_SHA256_ARM64=6d20f142ad52c318e676f6afc199cf0b4b75e762ad45b498a5423432fd1dba58
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) ARCH=amd64 ;; \
-      arm64) ARCH=arm64 ;; \
+      amd64) ARCH=amd64; DEVBOX_SHA256="${DEVBOX_SHA256_AMD64}"; NSC_SHA256="${NSC_SHA256_AMD64}" ;; \
+      arm64) ARCH=arm64; DEVBOX_SHA256="${DEVBOX_SHA256_ARM64}"; NSC_SHA256="${NSC_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    curl -fsSL "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin devbox; \
-    curl -fsSL "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin nsc; \
+    tmp="$(mktemp -d)"; \
+    curl -fsSL -o "${tmp}/devbox.tar.gz" \
+      "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz"; \
+    curl -fsSL -o "${tmp}/nsc.tar.gz" \
+      "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz"; \
+    printf '%s  %s\n%s  %s\n' \
+      "${DEVBOX_SHA256}" "${tmp}/devbox.tar.gz" \
+      "${NSC_SHA256}" "${tmp}/nsc.tar.gz" | sha256sum -c -; \
+    tar -xzf "${tmp}/devbox.tar.gz" -C /usr/local/bin devbox; \
+    tar -xzf "${tmp}/nsc.tar.gz" -C /usr/local/bin nsc; \
+    rm -rf "${tmp}"; \
     test -x /usr/local/bin/devbox; \
     nsc version
 
@@ -128,7 +161,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # 4. Python Dev Tools (Poetry & UV) — installed to shared paths
 ENV POETRY_HOME="/opt/poetry"
-RUN curl -sSL https://install.python-poetry.org | python3 - \
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
+RUN python3 -m venv "${POETRY_HOME}" \
+    && "${POETRY_HOME}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
     && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
     && curl -Ls https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 
@@ -138,7 +173,12 @@ RUN curl -sSL https://install.python-poetry.org | python3 - \
 # ==========================================
 
 # Kind (via Go, then moved to /usr/local/bin for all users)
-RUN go install sigs.k8s.io/kind@latest \
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG KIND_VERSION=v0.33.0
+ARG KIND_MODULE_SUM=h1:AjvDv3vOygb/VKLVQW87lfktIBzkxR8Ump9DjxC8+Lk=
+RUN go mod download -json sigs.k8s.io/kind@${KIND_VERSION} \
+      | grep -qF "\"Sum\": \"${KIND_MODULE_SUM}\"" \
+    && go install sigs.k8s.io/kind@${KIND_VERSION} \
     && mv /root/go/bin/kind /usr/local/bin/kind
 
 # Helm (via Script)
@@ -181,10 +221,12 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh \
       | bash -s -- --to /usr/local/bin
 
 # Pre-commit (Git hook framework)
-RUN python3 -m pip install --break-system-packages pre-commit
+COPY requirements/dev-pre-commit.txt /tmp/requirements/dev-pre-commit.txt
+RUN python3 -m pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: \
+      -r /tmp/requirements/dev-pre-commit.txt
 
 # Clean up
-RUN rm -rf /root/.cache /root/go /go/pkg/mod
+RUN rm -rf /root/.cache /root/go /go/pkg/mod /tmp/requirements
 
 # ==========================================
 # 2. DEV VERIFICATION (Logic Tests + Artifact Prep)
@@ -310,17 +352,24 @@ ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
 # gh-act: local GitHub Actions runner (user-scoped gh extension)
+# The nektos/gh-act release is mutable, so the digests are pinned here rather
+# than fetched from the release. Update them together with GH_ACT_VERSION.
 ARG GH_ACT_VERSION=0.2.84
+ARG GH_ACT_SHA256_AMD64=6cb5a6a4300fbec03855f76ef4fd02fe90b3e9013b9e19533e2b473748acc610
+ARG GH_ACT_SHA256_ARM64=71854f251ba11b0752144730ba3e06f1d623c52f7df20c15bdb0d053469a112f
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) GH_ACT_ARCH=amd64 ;; \
-      arm64) GH_ACT_ARCH=arm64 ;; \
+      amd64) GH_ACT_ARCH=amd64; GH_ACT_SHA256="${GH_ACT_SHA256_AMD64}" ;; \
+      arm64) GH_ACT_ARCH=arm64; GH_ACT_SHA256="${GH_ACT_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    install -d -m 0755 /home/ubuntu/.local/share/gh/extensions/gh-act; \
+    GH_ACT_TMP="$(mktemp)"; \
+    trap 'rm -f "$GH_ACT_TMP"' EXIT; \
     curl -fsSL "https://github.com/nektos/gh-act/releases/download/v${GH_ACT_VERSION}/linux-${GH_ACT_ARCH}" \
-      -o /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
-    chmod 0755 /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
+      -o "$GH_ACT_TMP"; \
+    echo "${GH_ACT_SHA256}  ${GH_ACT_TMP}" | sha256sum -c -; \
+    install -d -m 0755 /home/ubuntu/.local/share/gh/extensions/gh-act; \
+    install -m 0755 "$GH_ACT_TMP" /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
     chown -R ubuntu:ubuntu /home/ubuntu/.local
 
 # Pre-warm pre-commit hook environments for faster devcontainer startup.
@@ -367,8 +416,11 @@ FROM base-run-node AS base-run-py
 # build fails. The PyPI manylinux wheel ships the same driver package. It installs
 # here as py3-none-any without its glibc node binary, and the driver runs on the
 # image's musl Node.js through PLAYWRIGHT_NODEJS_PATH.
+# Every pip install here is hash-locked by requirements/runtime-*.txt.
+# PLAYWRIGHT_VERSION must match requirements/runtime-playwright-driver.txt.
 ARG PLAYWRIGHT_VERSION=1.48.0
 ENV VIRTUAL_ENV=/opt/venv
+COPY requirements/runtime-bootstrap.txt requirements/runtime-playwright-driver.txt requirements/runtime-playwright-deps.txt /tmp/requirements/
 RUN apk add --no-cache \
         python3 \
         py3-pip \
@@ -384,19 +436,23 @@ RUN apk add --no-cache \
         harfbuzz \
         libstdc++ \
     && python3 -m venv "${VIRTUAL_ENV}" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/runtime-bootstrap.txt \
     && case "$(uname -m)" in \
          x86_64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux1_x86_64 ;; \
          aarch64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux_2_17_aarch64 ;; \
          *) echo "Unsupported architecture for Playwright: $(uname -m)" >&2; exit 1 ;; \
        esac \
-    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: \
-         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel "playwright==${PLAYWRIGHT_VERSION}" \
+    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: \
+         -r /tmp/requirements/runtime-playwright-deps.txt \
     && mv /tmp/playwright-wheel/playwright-*.whl "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --no-index --no-deps --require-hashes \
+         --find-links /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" check \
     && SITE_PACKAGES="$("${VIRTUAL_ENV}/bin/python3" -c 'import site; print(site.getsitepackages()[0])')" \
     && rm -f "${SITE_PACKAGES}/playwright/driver/node" \
-    && rm -rf /tmp/playwright-wheel \
+    && rm -rf /tmp/playwright-wheel /tmp/requirements \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" --version \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" install chromium
 ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
