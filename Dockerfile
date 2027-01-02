@@ -8,7 +8,7 @@ ARG NODE_VERSION=24.23.0
 ARG THRUSTER_DEV_IMAGE=ghcr.io/jetscale-ai/thruster-dev:latest
 ARG THRUSTER_RUNTIME_IMAGE=ghcr.io/jetscale-ai/thruster:latest
 
-# USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
+# USES: Jetscale Thruster (Ubuntu + Base Tools)
 FROM ${THRUSTER_DEV_IMAGE} AS dev-base
 
 # Add build-essential (GCC/G++) and Starship (available to all users via /etc/profile.d)
@@ -33,7 +33,7 @@ RUN set -eux; \
     rm -r "$tmp"; \
     echo 'eval "$(starship init bash)"' >> /etc/profile.d/starship.sh
 
-# USES: Jetscale Thruster (Alpine 3.22 + Hardened Runtime)
+# USES: Jetscale Thruster (Alpine + Hardened Runtime)
 # Inherits: tini, ca-certificates, tzdata, bash, curl
 FROM ${THRUSTER_RUNTIME_IMAGE} AS runtime-base
 # System libbrotli for curl and other apk consumers. CVE-2026-111497.
@@ -59,7 +59,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 # 24.x releases since 24.22.1 have no alpine3.22 tag (oldest published variant is 3.23).
-# Only /usr/local is copied onto Thruster's Alpine 3.22 runtime. The official
+# Only /usr/local is copied onto Thruster's Alpine runtime. The official
 # musl build bundles Brotli and links libstdc++/libgcc, installed below.
 FROM node:${NODE_VERSION}-alpine3.23 AS node-alpine
 RUN set -eux; \
@@ -330,8 +330,11 @@ RUN set -eux; \
 
 # Pre-commit (Git hook framework)
 COPY requirements/dev-pre-commit.txt /tmp/requirements/dev-pre-commit.txt
-RUN python3 -m pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: \
-      -r /tmp/requirements/dev-pre-commit.txt
+# Ubuntu owns system packaging; pip cannot safely replace it.
+RUN python3 -m venv /opt/pre-commit \
+    && /opt/pre-commit/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: \
+        -r /tmp/requirements/dev-pre-commit.txt \
+    && ln -s /opt/pre-commit/bin/pre-commit /usr/local/bin/pre-commit
 
 # Clean up
 RUN rm -rf /root/.cache /root/go /go/pkg/mod /tmp/requirements
@@ -366,7 +369,7 @@ RUN touch /tmp/PASSED
 # --- Py Logic Check ---
 FROM base-dev-py AS test-dev-py
 COPY --from=assets /test/py /tmp/test-py
-RUN poetry --version && uv --version && uvx --version
+RUN /opt/poetry/bin/python -m pip check && poetry --version && uv --version && uvx --version
 # A. Run Logic Tests
 RUN cd /tmp/test-py && python3 main.py
 # B. Prepare Smoke Script (For Runtime Check)
@@ -527,7 +530,7 @@ FROM base-run-node AS base-run-py
 # image's musl Node.js through PLAYWRIGHT_NODEJS_PATH.
 # Every pip install here is hash-locked by requirements/runtime-*.txt.
 # PLAYWRIGHT_VERSION must match requirements/runtime-playwright-driver.txt.
-ARG PLAYWRIGHT_VERSION=1.48.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 ENV VIRTUAL_ENV=/opt/venv
 COPY requirements/runtime-bootstrap.txt requirements/runtime-playwright-driver.txt requirements/runtime-playwright-deps.txt /tmp/requirements/
 RUN apk add --no-cache \
@@ -600,6 +603,17 @@ ENV BOOSTER_VERSION="${JETSCALE_VERSION}" \
     BOOSTER_BUILD_TIME="${JETSCALE_BUILD_TIME}"
 
 FROM base-run-py AS booster-py
+# Exercise the native greenlet wheel, musl Node driver and Alpine Chromium together.
+RUN --network=none python3 - <<'PY'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path="/usr/bin/chromium")
+    page = browser.new_page()
+    page.set_content("<title>Booster</title>")
+    assert page.title() == "Booster"
+    browser.close()
+PY
 RUN --mount=from=test-dev-py,source=/tmp/artifacts/smoke-py.py,target=/tmp/check.py \
     python3 /tmp/check.py
 
