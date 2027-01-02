@@ -2,43 +2,40 @@
 # 0. Global Setup
 # ==========================================
 # Node.js 24 LTS (Krypton). Node 25 is end of life and has no CVE-2026-111497 fix.
-ARG NODE_VERSION=24.22.1
-
-# Poetry installer and uv, shared by the Python and polyglot dev stages.
-ARG POETRY_INSTALLER_COMMIT=73bd82b9d74950d7afff8976f19a3f217a7f2317
-ARG POETRY_INSTALLER_SHA256=75745ca71373a7b22fa150953543f03d826a52f8e4bc4350328a33bddd668026
-ARG UV_VERSION=0.13.15
-ARG UV_SHA256_AMD64=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
-ARG UV_SHA256_ARM64=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767
+# 24.23.0 is the first 24.x that bundles npm 11.21.3 (http-cache-semantics 4.3.0,
+# CVE-2026-93750). 24.24.0 has no alpine3.23 tag, which node-alpine below needs.
+ARG NODE_VERSION=24.23.0
+ARG THRUSTER_DEV_IMAGE=ghcr.io/jetscale-ai/thruster-dev:latest
+ARG THRUSTER_RUNTIME_IMAGE=ghcr.io/jetscale-ai/thruster:latest
 
 # USES: Jetscale Thruster (Ubuntu 24.04 + Base Tools)
-FROM ghcr.io/jetscale-ai/thruster-dev:latest AS dev-base
+FROM ${THRUSTER_DEV_IMAGE} AS dev-base
 
 # Add build-essential (GCC/G++) and Starship (available to all users via /etc/profile.d)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
-# Third-party binaries below are pinned to a release and checked against a
-# SHA-256 recorded here before they are extracted or run. A checksum fetched
-# from the same release host would not stop a replaced asset.
-ARG STARSHIP_VERSION=1.28.0
+# Third-party binaries come from pinned release archives checked against the
+# SHA-256 sums below. Bumping a version requires updating its sums.
 RUN set -eux; \
+    STARSHIP_VERSION=1.28.0; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential; \
+    rm -rf /var/lib/apt/lists/*; \
     case "$(dpkg --print-architecture)" in \
       amd64) STARSHIP_ARCH=x86_64; STARSHIP_SHA256=fbb1a6b10f148b0cc7a174601430d0f29b80df2a115f2ab2cfc3b1c744df0e04 ;; \
       arm64) STARSHIP_ARCH=aarch64; STARSHIP_SHA256=d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/starship.tar.gz" "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-${STARSHIP_ARCH}-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o "$tmp/starship.tar.gz" \
+      "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-${STARSHIP_ARCH}-unknown-linux-musl.tar.gz"; \
     echo "${STARSHIP_SHA256}  $tmp/starship.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/starship.tar.gz" -C /usr/local/bin starship; \
-    rm -r "$tmp"
-RUN echo 'eval "$(starship init bash)"' >> /etc/profile.d/starship.sh
+    tar -xzf "$tmp/starship.tar.gz" -C "$tmp" "starship"; \
+    install -o root -g root -m 0755 "$tmp/starship" /usr/local/bin/starship; \
+    rm -r "$tmp"; \
+    echo 'eval "$(starship init bash)"' >> /etc/profile.d/starship.sh
 
 # USES: Jetscale Thruster (Alpine 3.22 + Hardened Runtime)
 # Inherits: tini, ca-certificates, tzdata, bash, curl
-FROM ghcr.io/jetscale-ai/thruster:latest AS runtime-base
+FROM ${THRUSTER_RUNTIME_IMAGE} AS runtime-base
 # System libbrotli for curl and other apk consumers. CVE-2026-111497.
 RUN set -eux; \
     apk add --no-cache --upgrade brotli-libs; \
@@ -61,7 +58,7 @@ RUN set -eux; \
     echo "libbrotli1 ${ver} satisfies >= 1.0.9-2+deb12u1"; \
     rm -rf /var/lib/apt/lists/*
 
-# 24.22.1 dropped the alpine3.22 tag (oldest published variant is 3.23).
+# 24.x releases since 24.22.1 have no alpine3.22 tag (oldest published variant is 3.23).
 # Only /usr/local is copied onto Thruster's Alpine 3.22 runtime. The official
 # musl build bundles Brotli and links libstdc++/libgcc, installed below.
 FROM node:${NODE_VERSION}-alpine3.23 AS node-alpine
@@ -85,38 +82,52 @@ COPY test /test
 
 # --- Go Base ---
 FROM dev-base AS base-dev-go
+# To override GO_VERSION, also provide the corresponding GO_SHA256_<ARCH>.
 ARG GO_VERSION=1.26.10
+ARG GO_SHA256_AMD64=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+ARG GO_SHA256_ARM64=3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) GO_ARCH=amd64; GO_SHA256=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 ;; \
-      arm64) GO_ARCH=arm64; GO_SHA256=3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797 ;; \
+      amd64) GO_ARCH=amd64; GO_SHA256="${GO_SHA256_AMD64}" ;; \
+      arm64) GO_ARCH=arm64; GO_SHA256="${GO_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
     curl -fsSL -o "$tmp/go.tar.gz" "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; \
     echo "${GO_SHA256}  $tmp/go.tar.gz" | sha256sum -c -; \
-    tar -C /usr/local -xzf "$tmp/go.tar.gz"; \
+    tar --no-same-owner -C /usr/local -xzf "$tmp/go.tar.gz"; \
     rm -r "$tmp"
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
-RUN go install github.com/magefile/mage@latest
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG MAGE_VERSION=v1.17.2
+ARG MAGE_MODULE_SUM=h1:fyXVu1eadI8Ap1HCCNgEhJ5McIWiYhLR8uol64ZZc40=
+RUN go mod download -json github.com/magefile/mage@${MAGE_VERSION} \
+      | grep -qF "\"Sum\": \"${MAGE_MODULE_SUM}\"" \
+    && go install github.com/magefile/mage@${MAGE_VERSION}
 
 # --- TS Base ---
 FROM dev-base AS base-dev-ts
 COPY --from=node-linux /usr/local/ /usr/local/
+# Every package comes from tools/node/package-lock.json at an exact version and
+# integrity hash. Lifecycle scripts stay off, so pnpm runs its pinned native
+# binary through its Node.js placeholder instead of install.js swapping it in.
 # ts-node 10.9.2 reads typescript.sys, which TypeScript 7 removed.
-RUN npm install -g pnpm ts-node typescript@6 \
-    && rm -rf /var/lib/apt/lists/*
+COPY tools/node/package.json tools/node/package-lock.json /opt/node-tools/
+RUN set -eux; \
+    cd /opt/node-tools; \
+    npm ci --ignore-scripts --no-audit --no-fund; \
+    for bin in pnpm pn pnpx pnx tsc tsserver ts-node ts-node-cwd ts-node-esm \
+      ts-node-script ts-node-transpile-only ts-script; do \
+      ln -s "/opt/node-tools/node_modules/.bin/${bin}" "/usr/local/bin/${bin}"; \
+    done; \
+    rm -rf /root/.npm
 
-# --- Py Base ---
-FROM dev-base AS base-dev-py
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip python3-venv \
-    && rm -rf /var/lib/apt/lists/*
-ARG POETRY_INSTALLER_COMMIT
-ARG POETRY_INSTALLER_SHA256
-ARG UV_VERSION
-ARG UV_SHA256_AMD64
-ARG UV_SHA256_ARM64
+# --- Verified uv binaries shared by the Python and polyglot dev images ---
+FROM dev-base AS uv-bin
+# To override UV_VERSION, also provide the corresponding UV_SHA256_<ARCH>.
+ARG UV_VERSION=0.13.15
+ARG UV_SHA256_AMD64=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
+ARG UV_SHA256_ARM64=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) UV_ARCH=x86_64; UV_SHA256="${UV_SHA256_AMD64}" ;; \
@@ -124,15 +135,24 @@ RUN set -eux; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/install-poetry.py" "https://raw.githubusercontent.com/python-poetry/install.python-poetry.org/${POETRY_INSTALLER_COMMIT}/install-poetry.py"; \
-    echo "${POETRY_INSTALLER_SHA256}  $tmp/install-poetry.py" | sha256sum -c -; \
-    curl -fsSL -o "$tmp/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_ARCH}-unknown-linux-gnu.tar.gz"; \
+    asset="uv-${UV_ARCH}-unknown-linux-gnu"; \
+    curl -fsSL -o "$tmp/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/$asset.tar.gz"; \
     echo "${UV_SHA256}  $tmp/uv.tar.gz" | sha256sum -c -; \
-    python3 "$tmp/install-poetry.py"; \
-    tar -xzf "$tmp/uv.tar.gz" -C "$tmp"; \
-    install -d /root/.local/bin; \
-    install -m 0755 "$tmp/uv-${UV_ARCH}-unknown-linux-gnu/uv" "$tmp/uv-${UV_ARCH}-unknown-linux-gnu/uvx" /root/.local/bin/; \
+    tar -xzf "$tmp/uv.tar.gz" -C "$tmp" "$asset/uv" "$asset/uvx"; \
+    install -o root -g root -m 0755 "$tmp/$asset/uv" "$tmp/$asset/uvx" /usr/local/bin/; \
     rm -r "$tmp"
+
+# --- Py Base ---
+FROM dev-base AS base-dev-py
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
+    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry \
+    && rm -rf /tmp/requirements
+COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uvx /root/.local/bin/
 ENV PATH="/root/.local/bin:${PATH}"
 
 # --- Polyglot Base ---
@@ -157,24 +177,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # 2c. Namespace Devbox + Namespace CLI (nsc)
 ARG DEVBOX_VERSION=0.0.120
 ARG NSC_VERSION=0.0.490
+# SHA-256 of the pinned release archives. Update together with the versions.
+ARG DEVBOX_SHA256_AMD64=e8c26c8d6ba9724803750458318c5ac3d9e6a0b8b7adf0d6a194968d025619d7
+ARG DEVBOX_SHA256_ARM64=85502f94bf92216c5cc59aaee48753da25661af59a79aebc42f3b4dd12a1af67
+ARG NSC_SHA256_AMD64=114a768fac4f377960cdbe0f2eacb7562ac1241ec9550209f7fa6559c97f28a8
+ARG NSC_SHA256_ARM64=6d20f142ad52c318e676f6afc199cf0b4b75e762ad45b498a5423432fd1dba58
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) ARCH=amd64; \
-        DEVBOX_SHA256=e8c26c8d6ba9724803750458318c5ac3d9e6a0b8b7adf0d6a194968d025619d7; \
-        NSC_SHA256=114a768fac4f377960cdbe0f2eacb7562ac1241ec9550209f7fa6559c97f28a8 ;; \
-      arm64) ARCH=arm64; \
-        DEVBOX_SHA256=85502f94bf92216c5cc59aaee48753da25661af59a79aebc42f3b4dd12a1af67; \
-        NSC_SHA256=6d20f142ad52c318e676f6afc199cf0b4b75e762ad45b498a5423432fd1dba58 ;; \
+      amd64) ARCH=amd64; DEVBOX_SHA256="${DEVBOX_SHA256_AMD64}"; NSC_SHA256="${NSC_SHA256_AMD64}" ;; \
+      arm64) ARCH=arm64; DEVBOX_SHA256="${DEVBOX_SHA256_ARM64}"; NSC_SHA256="${NSC_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/devbox.tar.gz" "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz"; \
-    curl -fsSL -o "$tmp/nsc.tar.gz" "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz"; \
-    echo "${DEVBOX_SHA256}  $tmp/devbox.tar.gz" | sha256sum -c -; \
-    echo "${NSC_SHA256}  $tmp/nsc.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/devbox.tar.gz" -C /usr/local/bin devbox; \
-    tar -xzf "$tmp/nsc.tar.gz" -C /usr/local/bin nsc; \
-    rm -r "$tmp"; \
+    curl -fsSL -o "${tmp}/devbox.tar.gz" \
+      "https://github.com/namespacelabs/devbox/releases/download/v${DEVBOX_VERSION}/devbox_${DEVBOX_VERSION}_linux_${ARCH}.tar.gz"; \
+    curl -fsSL -o "${tmp}/nsc.tar.gz" \
+      "https://github.com/namespacelabs/foundation/releases/download/v${NSC_VERSION}/nsc_${NSC_VERSION}_linux_${ARCH}.tar.gz"; \
+    printf '%s  %s\n%s  %s\n' \
+      "${DEVBOX_SHA256}" "${tmp}/devbox.tar.gz" \
+      "${NSC_SHA256}" "${tmp}/nsc.tar.gz" | sha256sum -c -; \
+    tar -xzf "${tmp}/devbox.tar.gz" -C /usr/local/bin devbox; \
+    tar -xzf "${tmp}/nsc.tar.gz" -C /usr/local/bin nsc; \
+    rm -rf "${tmp}"; \
     test -x /usr/local/bin/devbox; \
     nsc version
 
@@ -185,27 +209,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # 4. Python Dev Tools (Poetry & UV) — installed to shared paths
 ENV POETRY_HOME="/opt/poetry"
-ARG POETRY_INSTALLER_COMMIT
-ARG POETRY_INSTALLER_SHA256
-ARG UV_VERSION
-ARG UV_SHA256_AMD64
-ARG UV_SHA256_ARM64
-RUN set -eux; \
-    case "$(dpkg --print-architecture)" in \
-      amd64) UV_ARCH=x86_64; UV_SHA256="${UV_SHA256_AMD64}" ;; \
-      arm64) UV_ARCH=aarch64; UV_SHA256="${UV_SHA256_ARM64}" ;; \
-      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac; \
-    tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/install-poetry.py" "https://raw.githubusercontent.com/python-poetry/install.python-poetry.org/${POETRY_INSTALLER_COMMIT}/install-poetry.py"; \
-    echo "${POETRY_INSTALLER_SHA256}  $tmp/install-poetry.py" | sha256sum -c -; \
-    curl -fsSL -o "$tmp/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_ARCH}-unknown-linux-gnu.tar.gz"; \
-    echo "${UV_SHA256}  $tmp/uv.tar.gz" | sha256sum -c -; \
-    python3 "$tmp/install-poetry.py"; \
-    ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry; \
-    tar -xzf "$tmp/uv.tar.gz" -C "$tmp"; \
-    install -m 0755 "$tmp/uv-${UV_ARCH}-unknown-linux-gnu/uv" "$tmp/uv-${UV_ARCH}-unknown-linux-gnu/uvx" /usr/local/bin/; \
-    rm -r "$tmp"
+COPY requirements/dev-poetry.txt /tmp/requirements/dev-poetry.txt
+RUN python3 -m venv "${POETRY_HOME}" \
+    && "${POETRY_HOME}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/dev-poetry.txt \
+    && ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry
+COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/
 
 # ==========================================
 # 5. PLATFORM ORCHESTRATION TOOLS
@@ -213,12 +221,17 @@ RUN set -eux; \
 # ==========================================
 
 # Kind (via Go, then moved to /usr/local/bin for all users)
-RUN go install sigs.k8s.io/kind@latest \
+# Pinned version and module hash (from sum.golang.org); bump both together.
+ARG KIND_VERSION=v0.33.0
+ARG KIND_MODULE_SUM=h1:AjvDv3vOygb/VKLVQW87lfktIBzkxR8Ump9DjxC8+Lk=
+RUN go mod download -json sigs.k8s.io/kind@${KIND_VERSION} \
+      | grep -qF "\"Sum\": \"${KIND_MODULE_SUM}\"" \
+    && go install sigs.k8s.io/kind@${KIND_VERSION} \
     && mv /root/go/bin/kind /usr/local/bin/kind
 
-# Helm (release archive)
-ARG HELM_VERSION=4.3.3
+# Helm (pinned release archive)
 RUN set -eux; \
+    HELM_VERSION=4.3.3; \
     case "$(dpkg --print-architecture)" in \
       amd64) HELM_ARCH=amd64; HELM_SHA256=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; \
       arm64) HELM_ARCH=arm64; HELM_SHA256=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; \
@@ -227,13 +240,14 @@ RUN set -eux; \
     tmp="$(mktemp -d)"; \
     curl -fsSL -o "$tmp/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${HELM_ARCH}.tar.gz"; \
     echo "${HELM_SHA256}  $tmp/helm.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/helm.tar.gz" -C "$tmp"; \
-    install -m 0755 "$tmp/linux-${HELM_ARCH}/helm" /usr/local/bin/helm; \
-    rm -r "$tmp"
+    tar -xzf "$tmp/helm.tar.gz" -C "$tmp" "linux-${HELM_ARCH}/helm"; \
+    install -o root -g root -m 0755 "$tmp/linux-${HELM_ARCH}/helm" /usr/local/bin/helm; \
+    rm -r "$tmp"; \
+    helm version --short
 
-# Kubectl (Binary)
-ARG KUBECTL_VERSION=1.37.4
+# Kubectl (pinned binary)
 RUN set -eux; \
+    KUBECTL_VERSION=1.37.4; \
     case "$(dpkg --print-architecture)" in \
       amd64) KUBECTL_ARCH=amd64; KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8 ;; \
       arm64) KUBECTL_ARCH=arm64; KUBECTL_SHA256=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871 ;; \
@@ -245,18 +259,20 @@ RUN set -eux; \
     install -o root -g root -m 0755 "$tmp/kubectl" /usr/local/bin/kubectl; \
     rm -r "$tmp"
 
-# Tilt (release archive)
-ARG TILT_VERSION=0.38.0
+# Tilt (pinned release archive)
 RUN set -eux; \
+    TILT_VERSION=0.38.0; \
     case "$(dpkg --print-architecture)" in \
       amd64) TILT_ARCH=x86_64; TILT_SHA256=678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261 ;; \
       arm64) TILT_ARCH=arm64; TILT_SHA256=73d77eb5f1a3e7677006c2e624c0373585840d306c4c0f84d5d054c174306952 ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/tilt.tar.gz" "https://github.com/tilt-dev/tilt/releases/download/v${TILT_VERSION}/tilt.${TILT_VERSION}.linux.${TILT_ARCH}.tar.gz"; \
+    curl -fsSL -o "$tmp/tilt.tar.gz" \
+      "https://github.com/tilt-dev/tilt/releases/download/v${TILT_VERSION}/tilt.${TILT_VERSION}.linux.${TILT_ARCH}.tar.gz"; \
     echo "${TILT_SHA256}  $tmp/tilt.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/tilt.tar.gz" -C /usr/local/bin tilt; \
+    tar -xzf "$tmp/tilt.tar.gz" -C "$tmp" "tilt"; \
+    install -o root -g root -m 0755 "$tmp/tilt" /usr/local/bin/tilt; \
     rm -r "$tmp"
 
 # ==========================================
@@ -264,53 +280,61 @@ RUN set -eux; \
 #    (Gitleaks, Trivy, Just, Pre-commit)
 # ==========================================
 
-# Gitleaks (secret detection — binary from GitHub Releases)
-ARG GITLEAKS_VERSION=8.30.1
+# Gitleaks (secret detection — pinned release archive)
 RUN set -eux; \
+    GITLEAKS_VERSION=8.30.1; \
     case "$(dpkg --print-architecture)" in \
       amd64) GITLEAKS_ARCH=x64; GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; \
       arm64) GITLEAKS_ARCH=arm64; GITLEAKS_SHA256=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz"; \
+    curl -fsSL -o "$tmp/gitleaks.tar.gz" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz"; \
     echo "${GITLEAKS_SHA256}  $tmp/gitleaks.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/gitleaks.tar.gz" -C /usr/local/bin gitleaks; \
+    tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" "gitleaks"; \
+    install -o root -g root -m 0755 "$tmp/gitleaks" /usr/local/bin/gitleaks; \
     rm -r "$tmp"
 
-# Trivy (vulnerability scanner)
-ARG TRIVY_VERSION=0.77.0
+# Trivy (vulnerability scanner — pinned release archive)
 RUN set -eux; \
+    TRIVY_VERSION=0.77.0; \
     case "$(dpkg --print-architecture)" in \
       amd64) TRIVY_ARCH=64bit; TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;; \
       arm64) TRIVY_ARCH=ARM64; TRIVY_SHA256=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz"; \
+    curl -fsSL -o "$tmp/trivy.tar.gz" \
+      "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz"; \
     echo "${TRIVY_SHA256}  $tmp/trivy.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/trivy.tar.gz" -C /usr/local/bin trivy; \
+    tar -xzf "$tmp/trivy.tar.gz" -C "$tmp" "trivy"; \
+    install -o root -g root -m 0755 "$tmp/trivy" /usr/local/bin/trivy; \
     rm -r "$tmp"
 
-# Just (task runner)
-ARG JUST_VERSION=1.59.0
+# Just (task runner — pinned release archive)
 RUN set -eux; \
+    JUST_VERSION=1.59.0; \
     case "$(dpkg --print-architecture)" in \
       amd64) JUST_ARCH=x86_64; JUST_SHA256=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e ;; \
       arm64) JUST_ARCH=aarch64; JUST_SHA256=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/just.tar.gz" "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${JUST_ARCH}-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o "$tmp/just.tar.gz" \
+      "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${JUST_ARCH}-unknown-linux-musl.tar.gz"; \
     echo "${JUST_SHA256}  $tmp/just.tar.gz" | sha256sum -c -; \
-    tar -xzf "$tmp/just.tar.gz" -C /usr/local/bin just; \
+    tar -xzf "$tmp/just.tar.gz" -C "$tmp" "just"; \
+    install -o root -g root -m 0755 "$tmp/just" /usr/local/bin/just; \
     rm -r "$tmp"
 
 # Pre-commit (Git hook framework)
-RUN python3 -m pip install --break-system-packages pre-commit
+COPY requirements/dev-pre-commit.txt /tmp/requirements/dev-pre-commit.txt
+RUN python3 -m pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: \
+      -r /tmp/requirements/dev-pre-commit.txt
 
 # Clean up
-RUN rm -rf /root/.cache /root/go /go/pkg/mod
+RUN rm -rf /root/.cache /root/go /go/pkg/mod /tmp/requirements
 
 # ==========================================
 # 2. DEV VERIFICATION (Logic Tests + Artifact Prep)
@@ -342,6 +366,7 @@ RUN touch /tmp/PASSED
 # --- Py Logic Check ---
 FROM base-dev-py AS test-dev-py
 COPY --from=assets /test/py /tmp/test-py
+RUN poetry --version && uv --version && uvx --version
 # A. Run Logic Tests
 RUN cd /tmp/test-py && python3 main.py
 # B. Prepare Smoke Script (For Runtime Check)
@@ -436,19 +461,24 @@ ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
 # gh-act: local GitHub Actions runner (user-scoped gh extension)
+# The nektos/gh-act release is mutable, so the digests are pinned here rather
+# than fetched from the release. Update them together with GH_ACT_VERSION.
 ARG GH_ACT_VERSION=0.2.84
+ARG GH_ACT_SHA256_AMD64=6cb5a6a4300fbec03855f76ef4fd02fe90b3e9013b9e19533e2b473748acc610
+ARG GH_ACT_SHA256_ARM64=71854f251ba11b0752144730ba3e06f1d623c52f7df20c15bdb0d053469a112f
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-      amd64) GH_ACT_ARCH=amd64; GH_ACT_SHA256=6cb5a6a4300fbec03855f76ef4fd02fe90b3e9013b9e19533e2b473748acc610 ;; \
-      arm64) GH_ACT_ARCH=arm64; GH_ACT_SHA256=71854f251ba11b0752144730ba3e06f1d623c52f7df20c15bdb0d053469a112f ;; \
+      amd64) GH_ACT_ARCH=amd64; GH_ACT_SHA256="${GH_ACT_SHA256_AMD64}" ;; \
+      arm64) GH_ACT_ARCH=arm64; GH_ACT_SHA256="${GH_ACT_SHA256_ARM64}" ;; \
       *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac; \
-    tmp="$(mktemp -d)"; \
-    curl -fsSL -o "$tmp/gh-act" "https://github.com/nektos/gh-act/releases/download/v${GH_ACT_VERSION}/linux-${GH_ACT_ARCH}"; \
-    echo "${GH_ACT_SHA256}  $tmp/gh-act" | sha256sum -c -; \
+    GH_ACT_TMP="$(mktemp)"; \
+    trap 'rm -f "$GH_ACT_TMP"' EXIT; \
+    curl -fsSL "https://github.com/nektos/gh-act/releases/download/v${GH_ACT_VERSION}/linux-${GH_ACT_ARCH}" \
+      -o "$GH_ACT_TMP"; \
+    echo "${GH_ACT_SHA256}  ${GH_ACT_TMP}" | sha256sum -c -; \
     install -d -m 0755 /home/ubuntu/.local/share/gh/extensions/gh-act; \
-    install -m 0755 "$tmp/gh-act" /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
-    rm -r "$tmp"; \
+    install -m 0755 "$GH_ACT_TMP" /home/ubuntu/.local/share/gh/extensions/gh-act/gh-act; \
     chown -R ubuntu:ubuntu /home/ubuntu/.local
 
 # Pre-warm pre-commit hook environments for faster devcontainer startup.
@@ -495,8 +525,11 @@ FROM base-run-node AS base-run-py
 # build fails. The PyPI manylinux wheel ships the same driver package. It installs
 # here as py3-none-any without its glibc node binary, and the driver runs on the
 # image's musl Node.js through PLAYWRIGHT_NODEJS_PATH.
+# Every pip install here is hash-locked by requirements/runtime-*.txt.
+# PLAYWRIGHT_VERSION must match requirements/runtime-playwright-driver.txt.
 ARG PLAYWRIGHT_VERSION=1.48.0
 ENV VIRTUAL_ENV=/opt/venv
+COPY requirements/runtime-bootstrap.txt requirements/runtime-playwright-driver.txt requirements/runtime-playwright-deps.txt /tmp/requirements/
 RUN apk add --no-cache \
         python3 \
         py3-pip \
@@ -512,19 +545,23 @@ RUN apk add --no-cache \
         harfbuzz \
         libstdc++ \
     && python3 -m venv "${VIRTUAL_ENV}" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements/runtime-bootstrap.txt \
     && case "$(uname -m)" in \
          x86_64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux1_x86_64 ;; \
          aarch64) PLAYWRIGHT_WHEEL_PLATFORM=manylinux_2_17_aarch64 ;; \
          *) echo "Unsupported architecture for Playwright: $(uname -m)" >&2; exit 1 ;; \
        esac \
-    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: \
-         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel "playwright==${PLAYWRIGHT_VERSION}" \
+    && "${VIRTUAL_ENV}/bin/pip" download --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+         --platform "${PLAYWRIGHT_WHEEL_PLATFORM}" --dest /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: \
+         -r /tmp/requirements/runtime-playwright-deps.txt \
     && mv /tmp/playwright-wheel/playwright-*.whl "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
-    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir "/tmp/playwright-wheel/playwright-${PLAYWRIGHT_VERSION}-py3-none-any.whl" \
+    && "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --no-index --no-deps --require-hashes \
+         --find-links /tmp/playwright-wheel -r /tmp/requirements/runtime-playwright-driver.txt \
+    && "${VIRTUAL_ENV}/bin/pip" check \
     && SITE_PACKAGES="$("${VIRTUAL_ENV}/bin/python3" -c 'import site; print(site.getsitepackages()[0])')" \
     && rm -f "${SITE_PACKAGES}/playwright/driver/node" \
-    && rm -rf /tmp/playwright-wheel \
+    && rm -rf /tmp/playwright-wheel /tmp/requirements \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" --version \
     && PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node "${VIRTUAL_ENV}/bin/playwright" install chromium
 ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
