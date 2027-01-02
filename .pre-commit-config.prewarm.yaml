@@ -88,7 +88,7 @@ repos:
   # Note: golangci-lint downloads its own binary, pre-warming helps
   # ------------------------------------------------------------------
   - repo: https://github.com/golangci/golangci-lint
-    rev: 7761527a420afc542a699aa5069475785700c2b7 # frozen: v2.12.0
+    rev: 4142a21e995c290ebc506d2009f7d12be660f01d # frozen: v2.16.0
     hooks:
       - id: golangci-lint
 
